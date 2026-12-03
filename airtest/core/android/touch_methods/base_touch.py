@@ -5,6 +5,7 @@ import six
 from six.moves import queue
 from functools import wraps
 
+from airtest.core.android.touch_methods.finger_release import HeldFingersError, release_held_fingers
 from airtest.utils.logger import get_logger
 from airtest.utils.snippet import (on_method_ready, ready_method, reg_cleanup, kill_proc)
 
@@ -52,12 +53,34 @@ class BaseTouch(object):
             None
 
         """
+        self.lift_held_fingers()
         self.install()
         self.setup_server()
         if self.backend:
             self.setup_client_backend()
         else:
             self.setup_client()
+
+    def lift_held_fingers(self, positions=None):
+        """
+        Lift any fingers Android still holds down from an earlier injected gesture
+
+        Args:
+            positions: {finger id: (x, y)} where each finger was last, used as its lift position
+
+        Raises:
+            HeldFingersError: when the fingers stay held down, so every tap would be ignored
+
+        Returns:
+            None
+
+        """
+        try:
+            release_held_fingers(self.adb, positions)
+        except HeldFingersError:
+            raise
+        except Exception as error:
+            LOGGING.warning("Could not check for fingers left held down: %r", error)
 
     def uninstall(self):
         """
@@ -193,6 +216,7 @@ class BaseTouch(object):
         Returns:
             None
         """
+        positions = {}
         for event in motion_events:
             if isinstance(event, SleepEvent):
                 time.sleep(event.seconds)
@@ -200,6 +224,10 @@ class BaseTouch(object):
                 cmd = event.getcmd(transform=self.transform_xy)
                 self.handle(cmd)
                 time.sleep(interval)
+                if hasattr(event, "coordinates"):
+                    positions[event.contact] = event.coordinates
+        if not self.backend and any(contact > 0 for contact in positions):
+            self.lift_held_fingers(positions)
 
     @on_method_ready('install_and_setup')
     def touch(self, tuple_xy, duration=0.01):
